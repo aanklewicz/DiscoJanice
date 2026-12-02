@@ -12,6 +12,23 @@ It's called *DiscoJanice* because Disco=Discogs and Janice=Rand... as in Yoeman 
 - **Ask To Play** — Have your device speak a command to Sonos or Siri to play the selected album, with each integration toggled independently in Settings
 - **iCloud Sync** — Settings and history sync across all your devices via iCloud
 
+## Getting Started
+
+Discogs requires a personal access token for every request, even for public collections.
+
+1. Sign in at [discogs.com/settings/developers](https://www.discogs.com/settings/developers) and select **Generate new token**
+2. In DiscoJanice, open **Settings** and enter your Discogs username
+3. Paste the token into **Personal Access Token**
+
+The token is stored in your Keychain and syncs to your other devices through iCloud Keychain.
+
+## What's New in 2.3
+
+- **Works with Discogs again** — Discogs now requires authentication on every request, which stopped Random Album from working. Add your personal access token in Settings to get going again
+- **Private collections** — Because requests are made with your own token, private collections now work too
+- **Clear error messages** — If something goes wrong, such as a missing or rejected token, an unknown username, or too many requests, the Album tab now tells you instead of doing nothing
+- **Small collection fix** — Fixed a crash with collections of 100 albums or fewer
+
 ## What's New in 2.2
 
 - **Accurate album art** — Cover art now comes straight from your Discogs collection instead of being matched through a music search, so the correct artwork shows up
