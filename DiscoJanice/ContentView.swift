@@ -133,6 +133,7 @@ struct AlbumView: View {
     var isSonosEnabled: Bool
     var isSiriEnabled: Bool
     @State private var isLoading: Bool = false
+    @State private var errorMessage: String?
 
     private var albumCoverSize: CGFloat {
         ProcessInfo.processInfo.isiOSAppOnMac ? 450 : 300
@@ -216,8 +217,16 @@ struct AlbumView: View {
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.accentColor))
                     .foregroundColor(.white)
                 }
-                .padding(.bottom, 20)
+                .padding(.bottom, errorMessage == nil ? 20 : 8)
                 .disabled(isLoading)
+
+                if let errorMessage = errorMessage {
+                    Text(errorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .padding(.bottom, 20)
+                }
 
                 if let albumMusicUrl = albumMusicUrl, let url = URL(string: "\(albumMusicUrl)") {
                     Button(action: {
@@ -313,10 +322,12 @@ struct AlbumView: View {
             let suggestion = try await AlbumSuggestionService().suggestRandomAlbum(for: username)
             await MainActor.run {
                 self.applySuggestion(suggestion)
+                self.errorMessage = nil
                 self.isLoading = false
             }
         } catch {
             await MainActor.run {
+                self.errorMessage = error.localizedDescription
                 self.albumCoverUrl = nil
                 self.albumMusicUrl = nil
                 self.isLoading = false
@@ -331,6 +342,7 @@ struct SettingsView: View {
     @Binding var isSonosEnabled: Bool
     @Binding var isSiriEnabled: Bool
     @State private var exclusionDays: Double = Double(AlbumSuggestionService.exclusionDays)
+    @State private var discogsToken: String = DiscogsTokenStore.token
 
     private let cloud = NSUbiquitousKeyValueStore.default
 
@@ -353,6 +365,21 @@ struct SettingsView: View {
                         cloud.set(newValue, forKey: "DiscogsUsername")
                         cloud.synchronize()
                     }
+                SecureField("Personal Access Token", text: $discogsToken)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .textContentType(.password)
+                    .onChange(of: discogsToken) { _, newValue in
+                        DiscogsTokenStore.token = newValue
+                    }
+                Link(destination: URL(string: "https://www.discogs.com/settings/developers")!) {
+                    HStack {
+                        Text("Get a token from Discogs")
+                        Spacer()
+                        Image(systemName: "arrow.up.right.square")
+                            .foregroundColor(.secondary)
+                    }
+                }
             }
 
             Section(header: Text("Integrations"), footer: Text("Choose which voice assistants appear under the Ask To Play button. If both are off, the button is hidden.")) {
