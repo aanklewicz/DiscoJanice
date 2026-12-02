@@ -1,5 +1,46 @@
 import SwiftUI
 import Foundation
+import Security
+
+/// Stores the user's Discogs personal access token in the Keychain. The item is marked
+/// synchronizable so it follows the user to their other devices via iCloud Keychain,
+/// the same way the username follows them via NSUbiquitousKeyValueStore.
+public enum DiscogsTokenStore {
+    private static let service = "com.neveradtofight.DiscoJanice.discogs"
+    private static let account = "personal-access-token"
+
+    private static var baseQuery: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny
+        ]
+    }
+
+    public static var token: String {
+        get {
+            var query = baseQuery
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: AnyObject?
+            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+                  let data = result as? Data,
+                  let value = String(data: data, encoding: .utf8) else { return "" }
+            return value
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            SecItemDelete(baseQuery as CFDictionary)
+            guard !trimmed.isEmpty else { return }
+            var attributes = baseQuery
+            attributes[kSecAttrSynchronizable as String] = kCFBooleanTrue
+            attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            attributes[kSecValueData as String] = Data(trimmed.utf8)
+            SecItemAdd(attributes as CFDictionary, nil)
+        }
+    }
+}
 
 public struct CachedAlbum: Codable {
     public let title: String
@@ -53,6 +94,10 @@ public final class AlbumSuggestionService {
 
     public enum ServiceError: Error, LocalizedError {
         case invalidUsername
+        case missingToken
+        case authenticationFailed
+        case userNotFound
+        case rateLimited
         case networkFailure(reason: String)
         case parsingFailure(reason: String)
         case noItems
@@ -62,6 +107,14 @@ public final class AlbumSuggestionService {
             switch self {
             case .invalidUsername:
                 return "The provided username is invalid."
+            case .missingToken:
+                return "Discogs now requires a personal access token. Add one in Settings."
+            case .authenticationFailed:
+                return "Discogs rejected your access token. Check it in Settings."
+            case .userNotFound:
+                return "Discogs couldn't find that username."
+            case .rateLimited:
+                return "Discogs is rate limiting requests. Try again in a minute."
             case .networkFailure(let reason):
                 return "Network failure: \(reason)"
             case .parsingFailure(let reason):
@@ -183,7 +236,7 @@ public final class AlbumSuggestionService {
             URLQueryItem(name: "per_page", value: String(itemsPerPage))
         ]
 
-        let (firstData, _) = try await urlSessionData(from: components.url!)
+        let firstData = try await discogsData(from: components.url!)
         guard let firstJson = try? JSONSerialization.jsonObject(with: firstData, options: []) as? [String: Any] else {
             throw ServiceError.parsingFailure(reason: "Failed to parse first page JSON")
         }
@@ -203,15 +256,16 @@ public final class AlbumSuggestionService {
             allAlbums.append(contentsOf: parseReleases(releases))
         }
 
-        // Fetch remaining pages
-        for page in 2...max(1, totalPages) {
+        // Fetch remaining pages. stride (not 2...totalPages) so a single-page collection
+        // yields an empty loop instead of trapping on an invalid 2...1 range.
+        for page in stride(from: 2, through: totalPages, by: 1) {
             var pageComponents = URLComponents(string: "https://api.discogs.com/users/\(username)/collection/folders/0/releases")!
             pageComponents.queryItems = [
                 URLQueryItem(name: "page", value: String(page)),
                 URLQueryItem(name: "per_page", value: String(itemsPerPage))
             ]
 
-            let (pageData, _) = try await urlSessionData(from: pageComponents.url!)
+            let pageData = try await discogsData(from: pageComponents.url!)
             if let pageJson = try? JSONSerialization.jsonObject(with: pageData, options: []) as? [String: Any],
                let releases = pageJson["releases"] as? [[String: Any]] {
                 allAlbums.append(contentsOf: parseReleases(releases))
@@ -318,6 +372,42 @@ public final class AlbumSuggestionService {
     }
 
     // MARK: - Helpers
+
+    private static var userAgent: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+        return "DiscoJanice/\(version) +https://github.com/aanklewicz/DiscoJanice"
+    }
+
+    /// Discogs requires authentication on every API request. Sends the user's personal
+    /// access token plus an identifying User-Agent, and maps HTTP errors to ServiceError
+    /// so the UI can say what went wrong instead of failing silently.
+    private func discogsData(from url: URL) async throws -> Data {
+        let token = DiscogsTokenStore.token
+        guard !token.isEmpty else { throw ServiceError.missingToken }
+
+        var request = URLRequest(url: url)
+        request.setValue("Discogs token=\(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw ServiceError.networkFailure(reason: error.localizedDescription)
+        }
+
+        if let http = response as? HTTPURLResponse {
+            switch http.statusCode {
+            case 200..<300: break
+            case 401, 403: throw ServiceError.authenticationFailed
+            case 404: throw ServiceError.userNotFound
+            case 429: throw ServiceError.rateLimited
+            default: throw ServiceError.networkFailure(reason: "Discogs returned HTTP \(http.statusCode)")
+            }
+        }
+        return data
+    }
 
     private func urlSessionData(from url: URL) async throws -> (Data, URLResponse) {
         do {
