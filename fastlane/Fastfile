@@ -66,7 +66,11 @@ platform :ios do
       app_version: version,
       skip_screenshots: true,
       skip_metadata: true,
-      submit_for_review: false
+      submit_for_review: false,
+      # Precheck only matters when submitting, and it errors out when authenticated
+      # with an API key ("cannot check In-app purchases"), failing the lane after a
+      # successful upload.
+      run_precheck_before_submit: false
     )
   end
 end
