@@ -22,6 +22,10 @@ Discogs requires a personal access token for every request, even for public coll
 
 The token is stored in your Keychain and syncs to your other devices through iCloud Keychain.
 
+## What's New in 2.3.1
+
+- **Release pipeline fix** — The automated App Store upload no longer reports a failure after a successful upload. No changes to the app itself
+
 ## What's New in 2.3
 
 - **Works with Discogs again** — Discogs now requires authentication on every request, which stopped Random Album from working. Add your personal access token in Settings to get going again
